@@ -29,7 +29,20 @@ export interface Session {
 
 export const LOG_DIR = path.join(os.homedir(), '.claude', 'diff-logs');
 
-export function listSessions(): Session[] {
+/** True when `p` is `root` or lives under it (case-insensitive on Windows). */
+function isInside(root: string, p: string | null | undefined): boolean {
+  if (!p) return false;
+  const rel = path.relative(root, p);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * `roots` are the open workspace folders. A session belongs to a project when
+ * it ran there, or when it edited a file there - a session started one level up
+ * still counts if it touched the project. Pass nothing (or an empty list) to
+ * list every recorded session.
+ */
+export function listSessions(roots?: string[]): Session[] {
   if (!fs.existsSync(LOG_DIR)) return [];
 
   const files = fs.readdirSync(LOG_DIR);
@@ -43,8 +56,16 @@ export function listSessions(): Session[] {
   for (const id of sessionIds) {
     const records = collapseByFile(readRecords(id));
     if (records.length === 0) continue; // only show sessions that produced diffs
-    sessions.push({ id, meta: readMeta(id), records });
+    const meta = readMeta(id);
+    if (
+      roots?.length &&
+      !roots.some((r) => isInside(r, meta.cwd) || records.some((rec) => isInside(r, rec.filePath)))
+    ) {
+      continue;
+    }
+    sessions.push({ id, meta, records });
   }
+
 
   sessions.sort((a, b) => {
     const at = a.records[a.records.length - 1]?.ts ?? '';

@@ -85,6 +85,24 @@ console.log(
   `ok - log ${fs.statSync(logPath).size} bytes for ${(v1.length + v2.length + v3.length)} bytes of file states`
 );
 
+// Project filter: the session is listed for its own folder, hidden for another.
+const filtered = (roots) =>
+  JSON.parse(
+    execFileSync(
+      'node',
+      [
+        '-e',
+        `const { listSessions } = require(${JSON.stringify(path.join(root, 'out', 'diffLogStore.js'))});
+         process.stdout.write(JSON.stringify(listSessions(${JSON.stringify(roots)}).length));`,
+      ],
+      { env, encoding: 'utf8' }
+    )
+  );
+
+assert.strictEqual(filtered([sandbox]), 1, 'listed for its own project');
+assert.strictEqual(filtered([path.join(sandbox, 'sub', 'deep')]), 0, 'hidden for another project');
+assert.strictEqual(filtered([]), 1, 'no folders open -> show everything');
+
 // Deleting a session drops its log, its meta, and its chain cache.
 const cached = path.join(tmp, 'claude-diff-cache');
 assert.ok(fs.readdirSync(cached).some((f) => f.startsWith(`${SESSION}_`)), 'chain cache exists');

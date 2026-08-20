@@ -43,7 +43,20 @@ const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const os = __importStar(require("os"));
 exports.LOG_DIR = path.join(os.homedir(), '.claude', 'diff-logs');
-function listSessions() {
+/** True when `p` is `root` or lives under it (case-insensitive on Windows). */
+function isInside(root, p) {
+    if (!p)
+        return false;
+    const rel = path.relative(root, p);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+/**
+ * `roots` are the open workspace folders. A session belongs to a project when
+ * it ran there, or when it edited a file there - a session started one level up
+ * still counts if it touched the project. Pass nothing (or an empty list) to
+ * list every recorded session.
+ */
+function listSessions(roots) {
     if (!fs.existsSync(exports.LOG_DIR))
         return [];
     const files = fs.readdirSync(exports.LOG_DIR);
@@ -59,7 +72,12 @@ function listSessions() {
         const records = collapseByFile(readRecords(id));
         if (records.length === 0)
             continue; // only show sessions that produced diffs
-        sessions.push({ id, meta: readMeta(id), records });
+        const meta = readMeta(id);
+        if (roots?.length &&
+            !roots.some((r) => isInside(r, meta.cwd) || records.some((rec) => isInside(r, rec.filePath)))) {
+            continue;
+        }
+        sessions.push({ id, meta, records });
     }
     sessions.sort((a, b) => {
         const at = a.records[a.records.length - 1]?.ts ?? '';

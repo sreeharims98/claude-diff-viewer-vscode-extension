@@ -66,6 +66,11 @@ export function activate(context: vscode.ExtensionContext) {
     )
   );
 
+  // Sessions are filtered to the open folders, so re-list when those change.
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => treeProvider.refresh())
+  );
+
   // Log files are written by an external process (the Claude Code hook),
   // so poll for changes rather than relying on VS Code's file watcher.
   const pollInterval = setInterval(() => treeProvider.refresh(), 4000);

@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ClaudeDiffTreeProvider = exports.RecordNode = exports.SessionNode = void 0;
+exports.workspaceRoots = workspaceRoots;
 exports.makeDiffUris = makeDiffUris;
 const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
@@ -53,6 +54,10 @@ class RecordNode {
     }
 }
 exports.RecordNode = RecordNode;
+/** Open folders, or undefined with no folder open - then show every session. */
+function workspaceRoots() {
+    return vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath);
+}
 class ClaudeDiffTreeProvider {
     constructor() {
         this._onDidChangeTreeData = new vscode.EventEmitter();
@@ -96,7 +101,7 @@ class ClaudeDiffTreeProvider {
     }
     getChildren(element) {
         if (!element) {
-            const sessions = (0, diffLogStore_1.listSessions)();
+            const sessions = (0, diffLogStore_1.listSessions)(workspaceRoots());
             vscode.commands.executeCommand('setContext', 'claudeDiffViewer.noSessions', sessions.length === 0);
             return sessions.map((s) => new SessionNode(s));
         }

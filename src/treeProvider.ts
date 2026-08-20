@@ -17,6 +17,11 @@ export class RecordNode {
 
 type TreeNode = SessionNode | RecordNode;
 
+/** Open folders, or undefined with no folder open - then show every session. */
+export function workspaceRoots(): string[] | undefined {
+  return vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath);
+}
+
 export class ClaudeDiffTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   private readonly _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
@@ -64,7 +69,7 @@ export class ClaudeDiffTreeProvider implements vscode.TreeDataProvider<TreeNode>
 
   getChildren(element?: TreeNode): TreeNode[] {
     if (!element) {
-      const sessions = listSessions();
+      const sessions = listSessions(workspaceRoots());
       vscode.commands.executeCommand(
         'setContext',
         'claudeDiffViewer.noSessions',
