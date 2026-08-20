@@ -2,8 +2,9 @@
 /**
  * Claude Code hook: maintains ~/.claude/diff-logs/<session_id>.meta.json
  * with a human-readable label for the session (first prompt, project,
- * start/last-active time). Registered on SessionStart and
- * UserPromptSubmit.
+ * start/last-active time), and appends a turn marker to
+ * ~/.claude/diff-logs/<session_id>.jsonl on each prompt so edits can be
+ * grouped per turn. Registered on SessionStart and UserPromptSubmit.
  */
 const fs = require('fs');
 const path = require('path');
@@ -54,6 +55,17 @@ function main() {
         meta.firstPrompt = String(prompt).slice(0, 140);
       }
       meta.lastActiveAt = new Date().toISOString();
+
+      // Mark the start of a turn in the diff log, so edits can be grouped by
+      // the prompt that caused them. Written to the same file as the diffs so
+      // ordering comes for free.
+      fs.appendFileSync(
+        path.join(LOG_DIR, `${sessionId}.jsonl`),
+        JSON.stringify({
+          prompt: prompt ? String(prompt).slice(0, 300) : '',
+          ts: new Date().toISOString(),
+        }) + '\n'
+      );
     }
 
     fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));

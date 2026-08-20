@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ClaudeDiffTreeProvider = exports.RecordNode = exports.SessionNode = void 0;
+exports.ClaudeDiffTreeProvider = exports.RecordNode = exports.TurnNode = exports.SessionNode = void 0;
 exports.workspaceRoots = workspaceRoots;
 exports.makeDiffUris = makeDiffUris;
 const vscode = __importStar(require("vscode"));
@@ -46,6 +46,16 @@ class SessionNode {
     }
 }
 exports.SessionNode = SessionNode;
+class TurnNode {
+    constructor(session, turn, 
+    /** Newest turn of the session - expanded by default. */
+    latest) {
+        this.session = session;
+        this.turn = turn;
+        this.latest = latest;
+    }
+}
+exports.TurnNode = TurnNode;
 class RecordNode {
     constructor(session, record, index) {
         this.session = session;
@@ -54,6 +64,14 @@ class RecordNode {
     }
 }
 exports.RecordNode = RecordNode;
+/** First non-empty line of a prompt, trimmed to fit a tree label. */
+function promptLabel(prompt) {
+    const line = prompt?.split('\n').find((l) => l.trim());
+    if (!line)
+        return null;
+    const t = line.trim();
+    return t.length > 80 ? `${t.slice(0, 80)}…` : t;
+}
 /** Open folders, or undefined with no folder open - then show every session. */
 function workspaceRoots() {
     return vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath);
@@ -72,13 +90,29 @@ class ClaudeDiffTreeProvider {
             const label = s.meta.firstPrompt || `Session ${s.id.slice(0, 8)}`;
             const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
             const fileCount = s.records.length;
-            item.description = `${s.meta.projectName ?? ''} · ${fileCount} file${fileCount === 1 ? '' : 's'}`;
+            const turnCount = s.turns.length;
+            item.description =
+                `${s.meta.projectName ?? ''} · ${fileCount} file${fileCount === 1 ? '' : 's'}` +
+                    (turnCount > 1 ? ` · ${turnCount} prompts` : '');
             item.tooltip = new vscode.MarkdownString(`**Session** \`${s.id}\`\n\n` +
                 `**Project:** ${s.meta.cwd ?? 'unknown'}\n\n` +
                 `**Started:** ${s.meta.startedAt ?? 'unknown'}\n\n` +
                 `**Last active:** ${s.meta.lastActiveAt ?? 'unknown'}`);
             item.iconPath = new vscode.ThemeIcon('comment-discussion');
             item.contextValue = 'session';
+            return item;
+        }
+        if (element instanceof TurnNode) {
+            const t = element.turn;
+            const label = promptLabel(t.prompt) ?? `Edits at ${new Date(t.ts).toLocaleTimeString()}`;
+            const item = new vscode.TreeItem(label, element.latest
+                ? vscode.TreeItemCollapsibleState.Expanded
+                : vscode.TreeItemCollapsibleState.Collapsed);
+            item.description =
+                `${new Date(t.ts).toLocaleTimeString()} · ${t.count} file${t.count === 1 ? '' : 's'}`;
+            item.tooltip = new vscode.MarkdownString(t.prompt ?? '_(no prompt recorded)_');
+            item.iconPath = new vscode.ThemeIcon('comment');
+            item.contextValue = 'turn';
             return item;
         }
         const r = element.record;
@@ -106,7 +140,22 @@ class ClaudeDiffTreeProvider {
             return sessions.map((s) => new SessionNode(s));
         }
         if (element instanceof SessionNode) {
-            return element.session.records.map((r, i) => new RecordNode(element.session, r, i));
+            const s = element.session;
+            // One prompt (or a log from before turn markers existed): skip the extra
+            // level and list the files straight away.
+            if (s.turns.length <= 1) {
+                return s.records.map((r, i) => new RecordNode(s, r, i));
+            }
+            // Newest prompt first - that's the change you just asked for.
+            return s.turns
+                .map((t, i) => new TurnNode(s, t, i === s.turns.length - 1))
+                .reverse();
+        }
+        if (element instanceof TurnNode) {
+            const { session, turn } = element;
+            return session.records
+                .slice(turn.start, turn.start + turn.count)
+                .map((r, i) => new RecordNode(session, r, turn.start + i));
         }
         return [];
     }

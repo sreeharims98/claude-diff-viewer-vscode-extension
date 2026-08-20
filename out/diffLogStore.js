@@ -69,7 +69,7 @@ function listSessions(roots) {
     }
     const sessions = [];
     for (const id of sessionIds) {
-        const records = collapseByFile(readRecords(id));
+        const { records, turns } = readSession(id);
         if (records.length === 0)
             continue; // only show sessions that produced diffs
         const meta = readMeta(id);
@@ -77,7 +77,7 @@ function listSessions(roots) {
             !roots.some((r) => isInside(r, meta.cwd) || records.some((rec) => isInside(r, rec.filePath)))) {
             continue;
         }
-        sessions.push({ id, meta, records });
+        sessions.push({ id, meta, records, turns });
     }
     sessions.sort((a, b) => {
         const at = a.records[a.records.length - 1]?.ts ?? '';
@@ -90,12 +90,36 @@ function listSessions(roots) {
 function applyDelta(base, [p, del, ins]) {
     return base.slice(0, p) + ins + base.slice(p + del);
 }
+/**
+ * Reads a session log into per-turn groups. Edits are collapsed per file
+ * *inside* each turn, so a file touched in three turns shows up three times -
+ * one entry per prompt - instead of once for the whole session. Logs written
+ * before turn markers existed have no prompt lines: everything lands in a
+ * single turn with a null prompt.
+ */
+function readSession(sessionId) {
+    const records = [];
+    const turns = [];
+    for (const group of readRecords(sessionId)) {
+        const collapsed = collapseByFile(group.records);
+        if (collapsed.length === 0)
+            continue; // a prompt that edited nothing
+        turns.push({
+            prompt: group.prompt,
+            ts: group.ts ?? collapsed[0].ts,
+            start: records.length,
+            count: collapsed.length,
+        });
+        records.push(...collapsed);
+    }
+    return { records, turns };
+}
 function readRecords(sessionId) {
+    const groups = [{ prompt: null, ts: null, records: [] }];
     const p = path.join(exports.LOG_DIR, `${sessionId}.jsonl`);
     if (!fs.existsSync(p))
-        return [];
+        return groups;
     const lines = fs.readFileSync(p, 'utf8').split('\n').filter(Boolean);
-    const records = [];
     const lastAfter = new Map(); // per file, to rebuild chained bases
     for (const line of lines) {
         let s;
@@ -105,6 +129,11 @@ function readRecords(sessionId) {
         catch {
             continue; // skip a corrupt/partial line rather than fail the whole session
         }
+        if ('prompt' in s) {
+            groups.push({ prompt: s.prompt || null, ts: s.ts, records: [] });
+            continue;
+        }
+        const records = groups[groups.length - 1].records;
         if (!s.d) {
             // pre-delta format: full before/after were stored inline
             const r = s;
@@ -120,7 +149,7 @@ function readRecords(sessionId) {
         lastAfter.set(s.filePath, after);
         records.push({ ...s, before: s.newFile ? null : base, after });
     }
-    return records;
+    return groups;
 }
 /** One entry per file: oldest `before` vs newest `after`, so a file edited
  *  five times shows up once with the whole change. */

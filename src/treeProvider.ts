@@ -1,10 +1,19 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { listSessions, Session, DiffRecord } from './diffLogStore';
+import { listSessions, Session, DiffRecord, Turn } from './diffLogStore';
 import { SCHEME } from './diffContentProvider';
 
 export class SessionNode {
   constructor(public readonly session: Session) {}
+}
+
+export class TurnNode {
+  constructor(
+    public readonly session: Session,
+    public readonly turn: Turn,
+    /** Newest turn of the session - expanded by default. */
+    public readonly latest: boolean
+  ) {}
 }
 
 export class RecordNode {
@@ -15,7 +24,15 @@ export class RecordNode {
   ) {}
 }
 
-type TreeNode = SessionNode | RecordNode;
+type TreeNode = SessionNode | TurnNode | RecordNode;
+
+/** First non-empty line of a prompt, trimmed to fit a tree label. */
+function promptLabel(prompt: string | null): string | null {
+  const line = prompt?.split('\n').find((l) => l.trim());
+  if (!line) return null;
+  const t = line.trim();
+  return t.length > 80 ? `${t.slice(0, 80)}…` : t;
+}
 
 /** Open folders, or undefined with no folder open - then show every session. */
 export function workspaceRoots(): string[] | undefined {
@@ -36,7 +53,10 @@ export class ClaudeDiffTreeProvider implements vscode.TreeDataProvider<TreeNode>
       const label = s.meta.firstPrompt || `Session ${s.id.slice(0, 8)}`;
       const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
       const fileCount = s.records.length;
-      item.description = `${s.meta.projectName ?? ''} · ${fileCount} file${fileCount === 1 ? '' : 's'}`;
+      const turnCount = s.turns.length;
+      item.description =
+        `${s.meta.projectName ?? ''} · ${fileCount} file${fileCount === 1 ? '' : 's'}` +
+        (turnCount > 1 ? ` · ${turnCount} prompts` : '');
       item.tooltip = new vscode.MarkdownString(
         `**Session** \`${s.id}\`\n\n` +
           `**Project:** ${s.meta.cwd ?? 'unknown'}\n\n` +
@@ -45,6 +65,23 @@ export class ClaudeDiffTreeProvider implements vscode.TreeDataProvider<TreeNode>
       );
       item.iconPath = new vscode.ThemeIcon('comment-discussion');
       item.contextValue = 'session';
+      return item;
+    }
+
+    if (element instanceof TurnNode) {
+      const t = element.turn;
+      const label = promptLabel(t.prompt) ?? `Edits at ${new Date(t.ts).toLocaleTimeString()}`;
+      const item = new vscode.TreeItem(
+        label,
+        element.latest
+          ? vscode.TreeItemCollapsibleState.Expanded
+          : vscode.TreeItemCollapsibleState.Collapsed
+      );
+      item.description =
+        `${new Date(t.ts).toLocaleTimeString()} · ${t.count} file${t.count === 1 ? '' : 's'}`;
+      item.tooltip = new vscode.MarkdownString(t.prompt ?? '_(no prompt recorded)_');
+      item.iconPath = new vscode.ThemeIcon('comment');
+      item.contextValue = 'turn';
       return item;
     }
 
@@ -78,7 +115,22 @@ export class ClaudeDiffTreeProvider implements vscode.TreeDataProvider<TreeNode>
       return sessions.map((s) => new SessionNode(s));
     }
     if (element instanceof SessionNode) {
-      return element.session.records.map((r, i) => new RecordNode(element.session, r, i));
+      const s = element.session;
+      // One prompt (or a log from before turn markers existed): skip the extra
+      // level and list the files straight away.
+      if (s.turns.length <= 1) {
+        return s.records.map((r, i) => new RecordNode(s, r, i));
+      }
+      // Newest prompt first - that's the change you just asked for.
+      return s.turns
+        .map((t, i) => new TurnNode(s, t, i === s.turns.length - 1))
+        .reverse();
+    }
+    if (element instanceof TurnNode) {
+      const { session, turn } = element;
+      return session.records
+        .slice(turn.start, turn.start + turn.count)
+        .map((r, i) => new RecordNode(session, r, turn.start + i));
     }
     return [];
   }

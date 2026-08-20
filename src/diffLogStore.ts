@@ -21,10 +21,21 @@ export interface SessionMeta {
   lastActiveAt?: string;
 }
 
+/** One user prompt and the edits it produced, as a slice of `Session.records`. */
+export interface Turn {
+  prompt: string | null;
+  ts: string;
+  start: number;
+  count: number;
+}
+
 export interface Session {
   id: string;
   meta: SessionMeta;
+  /** Every edit, oldest first, collapsed per file *within* a turn. */
   records: DiffRecord[];
+  /** Oldest first. Always at least one entry when `records` is non-empty. */
+  turns: Turn[];
 }
 
 export const LOG_DIR = path.join(os.homedir(), '.claude', 'diff-logs');
@@ -54,7 +65,7 @@ export function listSessions(roots?: string[]): Session[] {
 
   const sessions: Session[] = [];
   for (const id of sessionIds) {
-    const records = collapseByFile(readRecords(id));
+    const { records, turns } = readSession(id);
     if (records.length === 0) continue; // only show sessions that produced diffs
     const meta = readMeta(id);
     if (
@@ -63,7 +74,7 @@ export function listSessions(roots?: string[]): Session[] {
     ) {
       continue;
     }
-    sessions.push({ id, meta, records });
+    sessions.push({ id, meta, records, turns });
   }
 
 
@@ -74,6 +85,12 @@ export function listSessions(roots?: string[]): Session[] {
   });
 
   return sessions;
+}
+
+/** A turn marker line, written by the session-meta hook on each prompt. */
+interface StoredPrompt {
+  prompt: string;
+  ts: string;
 }
 
 /** Stored line: a delta, plus a full base only when it can't be chained. */
@@ -90,20 +107,57 @@ export function applyDelta(base: string, [p, del, ins]: [number, number, string]
   return base.slice(0, p) + ins + base.slice(p + del);
 }
 
-function readRecords(sessionId: string): DiffRecord[] {
+/**
+ * Reads a session log into per-turn groups. Edits are collapsed per file
+ * *inside* each turn, so a file touched in three turns shows up three times -
+ * one entry per prompt - instead of once for the whole session. Logs written
+ * before turn markers existed have no prompt lines: everything lands in a
+ * single turn with a null prompt.
+ */
+function readSession(sessionId: string): { records: DiffRecord[]; turns: Turn[] } {
+  const records: DiffRecord[] = [];
+  const turns: Turn[] = [];
+
+  for (const group of readRecords(sessionId)) {
+    const collapsed = collapseByFile(group.records);
+    if (collapsed.length === 0) continue; // a prompt that edited nothing
+    turns.push({
+      prompt: group.prompt,
+      ts: group.ts ?? collapsed[0].ts,
+      start: records.length,
+      count: collapsed.length,
+    });
+    records.push(...collapsed);
+  }
+  return { records, turns };
+}
+
+interface TurnGroup {
+  prompt: string | null;
+  ts: string | null;
+  records: DiffRecord[];
+}
+
+function readRecords(sessionId: string): TurnGroup[] {
+  const groups: TurnGroup[] = [{ prompt: null, ts: null, records: [] }];
   const p = path.join(LOG_DIR, `${sessionId}.jsonl`);
-  if (!fs.existsSync(p)) return [];
+  if (!fs.existsSync(p)) return groups;
 
   const lines = fs.readFileSync(p, 'utf8').split('\n').filter(Boolean);
-  const records: DiffRecord[] = [];
   const lastAfter = new Map<string, string>(); // per file, to rebuild chained bases
   for (const line of lines) {
-    let s: StoredRecord;
+    let s: StoredRecord | StoredPrompt;
     try {
       s = JSON.parse(line);
     } catch {
       continue; // skip a corrupt/partial line rather than fail the whole session
     }
+
+    if ('prompt' in s) {
+      groups.push({ prompt: s.prompt || null, ts: s.ts, records: [] });
+      continue;
+    }
+    const records = groups[groups.length - 1].records;
 
     if (!s.d) {
       // pre-delta format: full before/after were stored inline
@@ -119,7 +173,7 @@ function readRecords(sessionId: string): DiffRecord[] {
     lastAfter.set(s.filePath, after);
     records.push({ ...s, before: s.newFile ? null : base, after });
   }
-  return records;
+  return groups;
 }
 
 /** One entry per file: oldest `before` vs newest `after`, so a file edited
