@@ -55,18 +55,48 @@ export function listSessions(): Session[] {
   return sessions;
 }
 
+/** Stored line: a delta, plus a full base only when it can't be chained. */
+interface StoredRecord extends Omit<DiffRecord, 'before' | 'after'> {
+  base?: string | null;
+  d?: [number, number, string];
+  newFile?: boolean;
+  before?: string | null; // pre-delta format, still readable
+  after?: string | null;
+}
+
+/** Inverse of the hook's `delta()`: splice `ins` over `del` chars at `p`. */
+export function applyDelta(base: string, [p, del, ins]: [number, number, string]): string {
+  return base.slice(0, p) + ins + base.slice(p + del);
+}
+
 function readRecords(sessionId: string): DiffRecord[] {
   const p = path.join(LOG_DIR, `${sessionId}.jsonl`);
   if (!fs.existsSync(p)) return [];
 
   const lines = fs.readFileSync(p, 'utf8').split('\n').filter(Boolean);
   const records: DiffRecord[] = [];
+  const lastAfter = new Map<string, string>(); // per file, to rebuild chained bases
   for (const line of lines) {
+    let s: StoredRecord;
     try {
-      records.push(JSON.parse(line));
+      s = JSON.parse(line);
     } catch {
-      // skip a corrupt/partial line rather than fail the whole session
+      continue; // skip a corrupt/partial line rather than fail the whole session
     }
+
+    if (!s.d) {
+      // pre-delta format: full before/after were stored inline
+      const r = s as DiffRecord;
+      records.push(r);
+      if (r.after !== null) lastAfter.set(r.filePath, r.after);
+      continue;
+    }
+
+    const base = s.base ?? lastAfter.get(s.filePath);
+    if (base === undefined) continue; // chain broken (logs cleared mid-session)
+    const after = applyDelta(base, s.d);
+    lastAfter.set(s.filePath, after);
+    records.push({ ...s, before: s.newFile ? null : base, after });
   }
   return records;
 }
@@ -100,9 +130,27 @@ function readMeta(sessionId: string): SessionMeta {
   }
 }
 
+const CACHE_DIR = path.join(os.tmpdir(), 'claude-diff-cache');
+
 export function clearLogs(): void {
+  // The hook's cache holds each file's last logged content; deltas chain onto
+  // it, so it has to go too or the next record chains onto a deleted record.
+  fs.rmSync(CACHE_DIR, { recursive: true, force: true });
+
   if (!fs.existsSync(LOG_DIR)) return;
   for (const f of fs.readdirSync(LOG_DIR)) {
     fs.unlinkSync(path.join(LOG_DIR, f));
+  }
+}
+
+export function deleteSession(sessionId: string): void {
+  for (const f of [`${sessionId}.jsonl`, `${sessionId}.meta.json`]) {
+    fs.rmSync(path.join(LOG_DIR, f), { force: true });
+  }
+  // Drop this session's chain cache too, so a still-running session starts a
+  // fresh record with a full base instead of chaining onto deleted records.
+  if (!fs.existsSync(CACHE_DIR)) return;
+  for (const f of fs.readdirSync(CACHE_DIR)) {
+    if (f.startsWith(`${sessionId}_`)) fs.rmSync(path.join(CACHE_DIR, f), { force: true });
   }
 }

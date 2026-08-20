@@ -3,7 +3,7 @@ import * as path from 'path';
 import { ClaudeDiffContentProvider, SCHEME } from './diffContentProvider';
 import { ClaudeDiffTreeProvider, makeDiffUris, SessionNode } from './treeProvider';
 import { installHooks } from './hookInstaller';
-import { clearLogs } from './diffLogStore';
+import { clearLogs, deleteSession } from './diffLogStore';
 
 export function activate(context: vscode.ExtensionContext) {
   const contentProvider = new ClaudeDiffContentProvider();
@@ -22,6 +22,23 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeDiffViewer.installHooks', () => installHooks(context))
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('claudeDiffViewer.deleteSession', async (node: SessionNode) => {
+      const session = node?.session;
+      if (!session) return;
+      const label = session.meta.firstPrompt || `Session ${session.id.slice(0, 8)}`;
+      const confirm = await vscode.window.showWarningMessage(
+        `Delete recorded diffs for "${label}"? This cannot be undone.`,
+        { modal: true },
+        'Delete'
+      );
+      if (confirm === 'Delete') {
+        deleteSession(session.id);
+        treeProvider.refresh();
+      }
+    })
   );
 
   context.subscriptions.push(

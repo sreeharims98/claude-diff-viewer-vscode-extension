@@ -25,7 +25,7 @@ See exactly what Claude Code changed, per chat session, without ever making a gi
 ## Notes / limitations
 
 - Diffs are only captured for sessions started *after* you install the hooks.
-- Each edit stores the full before/after file content (not a compact patch), so very large files edited many times in one session will make the log grow — use **Claude Diff Viewer: Clear All Logs** periodically if that matters to you.
+- Each edit stores only the changed span (common prefix and suffix are trimmed), chained to the previous edit of the same file, so the log stays small. The exception is a newly created file, where the change is the whole file — use **Claude Diff Viewer: Clear All Logs** periodically if that matters to you.
 - If a Claude Code **cloud/web session** doesn't read your local `~/.claude/settings.json`, add the same hooks block to your repo's `.claude/settings.json` instead.
 - Only file-editing tools are tracked (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`). Changes made via `Bash` (e.g. `sed`, `npm init`) aren't captured, since there's no reliable way to know which files a shell command touched.
 

@@ -35,8 +35,10 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LOG_DIR = void 0;
 exports.listSessions = listSessions;
+exports.applyDelta = applyDelta;
 exports.collapseByFile = collapseByFile;
 exports.clearLogs = clearLogs;
+exports.deleteSession = deleteSession;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const os = __importStar(require("os"));
@@ -66,19 +68,39 @@ function listSessions() {
     });
     return sessions;
 }
+/** Inverse of the hook's `delta()`: splice `ins` over `del` chars at `p`. */
+function applyDelta(base, [p, del, ins]) {
+    return base.slice(0, p) + ins + base.slice(p + del);
+}
 function readRecords(sessionId) {
     const p = path.join(exports.LOG_DIR, `${sessionId}.jsonl`);
     if (!fs.existsSync(p))
         return [];
     const lines = fs.readFileSync(p, 'utf8').split('\n').filter(Boolean);
     const records = [];
+    const lastAfter = new Map(); // per file, to rebuild chained bases
     for (const line of lines) {
+        let s;
         try {
-            records.push(JSON.parse(line));
+            s = JSON.parse(line);
         }
         catch {
-            // skip a corrupt/partial line rather than fail the whole session
+            continue; // skip a corrupt/partial line rather than fail the whole session
         }
+        if (!s.d) {
+            // pre-delta format: full before/after were stored inline
+            const r = s;
+            records.push(r);
+            if (r.after !== null)
+                lastAfter.set(r.filePath, r.after);
+            continue;
+        }
+        const base = s.base ?? lastAfter.get(s.filePath);
+        if (base === undefined)
+            continue; // chain broken (logs cleared mid-session)
+        const after = applyDelta(base, s.d);
+        lastAfter.set(s.filePath, after);
+        records.push({ ...s, before: s.newFile ? null : base, after });
     }
     return records;
 }
@@ -111,11 +133,28 @@ function readMeta(sessionId) {
         return {};
     }
 }
+const CACHE_DIR = path.join(os.tmpdir(), 'claude-diff-cache');
 function clearLogs() {
+    // The hook's cache holds each file's last logged content; deltas chain onto
+    // it, so it has to go too or the next record chains onto a deleted record.
+    fs.rmSync(CACHE_DIR, { recursive: true, force: true });
     if (!fs.existsSync(exports.LOG_DIR))
         return;
     for (const f of fs.readdirSync(exports.LOG_DIR)) {
         fs.unlinkSync(path.join(exports.LOG_DIR, f));
+    }
+}
+function deleteSession(sessionId) {
+    for (const f of [`${sessionId}.jsonl`, `${sessionId}.meta.json`]) {
+        fs.rmSync(path.join(exports.LOG_DIR, f), { force: true });
+    }
+    // Drop this session's chain cache too, so a still-running session starts a
+    // fresh record with a full base instead of chaining onto deleted records.
+    if (!fs.existsSync(CACHE_DIR))
+        return;
+    for (const f of fs.readdirSync(CACHE_DIR)) {
+        if (f.startsWith(`${sessionId}_`))
+            fs.rmSync(path.join(CACHE_DIR, f), { force: true });
     }
 }
 //# sourceMappingURL=diffLogStore.js.map

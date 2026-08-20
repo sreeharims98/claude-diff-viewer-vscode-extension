@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const DIFF_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const CACHE_DIR = path.join(os.tmpdir(), 'claude-diff-cache');
@@ -42,6 +43,27 @@ function getTargetFilePath(toolName, toolInput) {
     return toolInput.notebook_path || toolInput.notebookPath || null;
   }
   return toolInput.file_path || null;
+}
+
+/**
+ * Smallest exact splice turning `a` into `b`: trim the common prefix and the
+ * common suffix, keep what is left. Edit/Write change one contiguous span, so
+ * this is normally a few hundred bytes instead of a whole file copy. Scattered
+ * changes (MultiEdit) just widen the span - never wrong, only bigger.
+ * Returns [prefixLen, deletedLen, insertedText].
+ */
+function delta(a, b) {
+  const max = Math.min(a.length, b.length);
+  let p = 0;
+  while (p < max && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < max - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  return [p, a.length - p - s, b.slice(p, b.length - s)];
+}
+
+function lastStatePath(sessionId, filePath) {
+  const key = crypto.createHash('md5').update(filePath).digest('hex').slice(0, 12);
+  return path.join(CACHE_DIR, `${sessionId}_${key}.last`);
 }
 
 function main() {
@@ -93,19 +115,32 @@ function main() {
 
       if (before !== after) {
         ensureDir(LOG_DIR);
+        // Chain records: when this file's previously logged `after` still
+        // matches what we read pre-edit, the reader rebuilds `before` from it
+        // and we store no base at all. Otherwise (first edit of the file, or
+        // the file changed outside Claude) store the full base once.
+        const lastPath = lastStatePath(sessionId, filePath);
+        const lastAfter = safeReadFile(lastPath);
         const record = {
           ts: new Date().toISOString(),
           toolName,
           filePath,
           cwd: cwd || (cached && cached.cwd) || null,
-          before,
-          after,
+          // omitted (undefined drops out of JSON) when the reader can chain
+          base: lastAfter !== null && lastAfter === before ? undefined : before || '',
+          d: delta(before || '', after || ''),
+          newFile: before === null,
           toolUseId: toolUseId || null,
         };
         fs.appendFileSync(
           path.join(LOG_DIR, `${sessionId}.jsonl`),
           JSON.stringify(record) + '\n'
         );
+        try {
+          fs.writeFileSync(lastPath, after === null ? '' : after);
+        } catch (e) {
+          /* next record just stores a full base instead */
+        }
       }
 
       if (fs.existsSync(cachePath)) {

@@ -1,13 +1,15 @@
 {
   "name": "claude-diff-viewer",
   "displayName": "Claude Code Diff Viewer",
-  "description": "Browse the code diffs Claude Code made, grouped by chat session — no git commits required.",
-  "version": "0.1.0",
+  "description": "Browse the code diffs Claude Code made, grouped by chat session \u2014 no git commits required.",
+  "version": "0.1.2",
   "publisher": "local",
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Other"],
+  "categories": [
+    "Other"
+  ],
   "activationEvents": [
     "onView:claudeDiffSessions"
   ],
@@ -58,6 +60,12 @@
         "command": "claudeDiffViewer.clearLogs",
         "title": "Clear All Logs",
         "category": "Claude Diff Viewer"
+      },
+      {
+        "command": "claudeDiffViewer.deleteSession",
+        "title": "Delete Session",
+        "icon": "$(trash)",
+        "category": "Claude Diff Viewer"
       }
     ],
     "menus": {
@@ -66,6 +74,13 @@
           "command": "claudeDiffViewer.refresh",
           "when": "view == claudeDiffSessions",
           "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "claudeDiffViewer.deleteSession",
+          "when": "view == claudeDiffSessions && viewItem == session",
+          "group": "inline"
         }
       ]
     }

@@ -48,6 +48,17 @@ function activate(context) {
     context.subscriptions.push(vscode.window.registerTreeDataProvider('claudeDiffSessions', treeProvider));
     context.subscriptions.push(vscode.commands.registerCommand('claudeDiffViewer.refresh', () => treeProvider.refresh()));
     context.subscriptions.push(vscode.commands.registerCommand('claudeDiffViewer.installHooks', () => (0, hookInstaller_1.installHooks)(context)));
+    context.subscriptions.push(vscode.commands.registerCommand('claudeDiffViewer.deleteSession', async (node) => {
+        const session = node?.session;
+        if (!session)
+            return;
+        const label = session.meta.firstPrompt || `Session ${session.id.slice(0, 8)}`;
+        const confirm = await vscode.window.showWarningMessage(`Delete recorded diffs for "${label}"? This cannot be undone.`, { modal: true }, 'Delete');
+        if (confirm === 'Delete') {
+            (0, diffLogStore_1.deleteSession)(session.id);
+            treeProvider.refresh();
+        }
+    }));
     context.subscriptions.push(vscode.commands.registerCommand('claudeDiffViewer.clearLogs', async () => {
         const confirm = await vscode.window.showWarningMessage('Delete all recorded Claude diff logs? This cannot be undone.', { modal: true }, 'Delete');
         if (confirm === 'Delete') {
