@@ -1,0 +1,83 @@
+{
+  "name": "claude-diff-viewer",
+  "displayName": "Claude Code Diff Viewer",
+  "description": "Browse the code diffs Claude Code made, grouped by chat session — no git commits required.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [
+    "onView:claudeDiffSessions"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claudeDiffs",
+          "title": "Claude Diffs",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeDiffs": [
+        {
+          "id": "claudeDiffSessions",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "claudeDiffSessions",
+        "contents": "No Claude Code diffs recorded yet.\n[Install Hooks](command:claudeDiffViewer.installHooks)\n\nAfter installing, diffs from your next Claude Code session will show up here automatically.",
+        "when": "claudeDiffViewer.noSessions"
+      }
+    ],
+    "commands": [
+      {
+        "command": "claudeDiffViewer.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)",
+        "category": "Claude Diff Viewer"
+      },
+      {
+        "command": "claudeDiffViewer.installHooks",
+        "title": "Install Hooks",
+        "category": "Claude Diff Viewer"
+      },
+      {
+        "command": "claudeDiffViewer.openDiff",
+        "title": "Open Diff",
+        "category": "Claude Diff Viewer"
+      },
+      {
+        "command": "claudeDiffViewer.clearLogs",
+        "title": "Clear All Logs",
+        "category": "Claude Diff Viewer"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "claudeDiffViewer.refresh",
+          "when": "view == claudeDiffSessions",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "tsc -p ./",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
